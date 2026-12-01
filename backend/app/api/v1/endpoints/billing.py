@@ -1181,7 +1181,7 @@ def _remember_card(subscription: Subscription, digits: str) -> None:
 
 
 def _installment_card_session(db: Session, user: User) -> CheckoutSession | None:
-    """Compra do anual parcelado no cartão: a renovação é cobrada pelo job, no cartão salvo."""
+    """Compra do trimestral ou do anual parcelado no cartão: a renovação é cobrada pelo job, no cartão salvo."""
     rows = (
         db.query(CheckoutSession)
         .filter(CheckoutSession.user_id == user.id, CheckoutSession.payment_method == "card", CheckoutSession.status == "paid")
@@ -1343,7 +1343,7 @@ def update_card(
     client = _get_asaas_client()
     try:
         if installment_session is not None:
-            # Anual parcelado: troca o cartão salvo, que o job usa na renovação.
+            # Trimestral ou anual parcelado: troca o cartão salvo, que o job usa na renovação.
             result = client.tokenize_credit_card({"customer": subscription.asaas_customer_id, **card_payload})
             token = str((result or {}).get("creditCardToken") or "").strip()
             if not token:

@@ -474,7 +474,7 @@ import {
   type CheckoutSession
 } from "../../services/checkout";
 import { installmentPreview } from "../../utils/cardInstallments";
-import { cycleLabel, cyclePeriod, normalizeCycle } from "../../utils/billingCycle";
+import { cycleAllowsInstallments, cycleLabel, cyclePeriod, normalizeCycle } from "../../utils/billingCycle";
 import { useAuthStore } from "../../store/useAuthStore";
 import { resolveMediaUrl } from "../../utils/media";
 import { usePlatformBranding } from "../../composables/usePlatformBranding";
@@ -657,11 +657,11 @@ const promoAmount = computed(() => {
   const value = Number(offer.first_payment_amount);
   return value > 0 && value < effectiveAmount.value ? value : 0;
 });
-// Parcelas do cartão (anual): as do servidor quando a compra já começou; antes, a prévia da oferta.
+// Parcelas do cartão (trimestral e anual): as do servidor quando a compra já começou; antes, a prévia da oferta.
 const installmentOptions = computed<CheckoutInstallmentOption[]>(() => {
   if (session.value?.installment_options?.length) return session.value.installment_options;
   const offer = config.value?.offer;
-  if (!offer || offer.billing_cycle !== "annual" || (offer.max_installments || 1) <= 1 || hasAppliedCoupon.value) return [];
+  if (!offer || !cycleAllowsInstallments(offer.billing_cycle) || (offer.max_installments || 1) <= 1 || hasAppliedCoupon.value) return [];
   return installmentPreview(effectiveAmount.value, offer.max_installments || 1, offer.installment_fixed_values || {}).map(row => ({
     count: row.count,
     value: String(row.value),

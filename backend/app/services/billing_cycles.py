@@ -20,11 +20,17 @@ _DAYS = {"monthly": 30, "quarterly": 90, "annual": 365}
 _ASAAS_CYCLE = {"monthly": "MONTHLY", "quarterly": "QUARTERLY", "annual": "YEARLY"}
 _PIX_AUTOMATIC_FREQUENCY = {"monthly": "MONTHLY", "quarterly": "QUARTERLY", "annual": "ANNUALLY"}
 _FROM_ASAAS_CYCLE = {value: key for key, value in _ASAAS_CYCLE.items()}
+# Ciclos que podem ser parcelados no cartão (uma cobrança parcelada por período, renovada pelo job).
+INSTALLMENT_CYCLES = ("quarterly", "annual")
 
 
 def normalize_cycle(cycle: Any) -> str:
     value = str(cycle or "").strip().lower()
     return value if value in _MONTHS else "monthly"
+
+
+def allows_installments(cycle: Any) -> bool:
+    return normalize_cycle(cycle) in INSTALLMENT_CYCLES
 
 
 def cycle_months(cycle: Any) -> int:

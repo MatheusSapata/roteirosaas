@@ -30,6 +30,8 @@ export interface CheckoutPublicPixel {
   active: boolean;
 }
 
+export type PriceHighlight = "installment" | "cash";
+
 export interface CheckoutOffer {
   key: string;
   title: string;
@@ -42,9 +44,11 @@ export interface CheckoutOffer {
   checkout_key?: string | null;
   /** Plano único: esta oferta é a assinatura mensal, trimestral ou anual da página de vendas. */
   sales_slot?: BillingCycle | null;
-  /** Anual: parcelas no cartão (1 = só à vista) e valor fixo por número de parcelas ({"12": "97.00"}). */
+  /** Trimestral e anual: parcelas no cartão (1 = só à vista) e valor fixo por número de parcelas ({"12": "97.00"}). */
   max_installments?: number;
   installment_fixed_values?: Record<string, string>;
+  /** Com parcelas: o que fica em destaque no preço da página de vendas (a parcela ou o à vista). */
+  price_highlight?: PriceHighlight;
   /** Mensal: 1ª mensalidade promocional e quando a promoção termina (ISO). */
   first_payment_amount?: string | null;
   first_payment_ends_at?: string | null;
@@ -59,6 +63,8 @@ export interface SalesPlanOffer {
   /** Maior parcelamento no cartão (ex.: 12) e o valor da parcela nele. */
   max_installments?: number;
   installment_value?: string | null;
+  /** Com parcelas: destaque na parcela ("12x de R$ 97") ou no à vista ("R$ 997/ano"). */
+  price_highlight?: PriceHighlight;
   /** Promoção da 1ª mensalidade em vigor. */
   first_payment_amount?: string | null;
   first_payment_ends_at?: string | null;

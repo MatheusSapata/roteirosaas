@@ -43,6 +43,7 @@ from app.services.billing_account import cancel_open_payments
 from app.services.billing_cycles import (
     CYCLE_LABELS,
     asaas_cycle,
+    allows_installments,
     cycle_duration,
     monthly_amount,
     next_due_date,
@@ -1205,7 +1206,7 @@ def offer_first_payment_promo(offer: CheckoutOfferIn, now: datetime | None = Non
 
 
 def offer_installment_options(offer: CheckoutOfferIn) -> list[InstallmentOption]:
-    top = offer.max_installments if offer.billing_cycle == "annual" else 1
+    top = offer.max_installments if allows_installments(offer.billing_cycle) else 1
     return installment_options(offer.amount, top, offer.installment_fixed_values)
 
 
@@ -1240,6 +1241,7 @@ def get_public_sales_plan(db: Session) -> dict[str, Any]:
                 "amount": chosen.amount,
                 "max_installments": top.count if top else 1,
                 "installment_value": top.value if top and top.count > 1 else None,
+                "price_highlight": chosen.price_highlight,
                 "first_payment_amount": promo,
                 "first_payment_ends_at": chosen.first_payment_ends_at if promo is not None else None,
             }
@@ -1508,7 +1510,7 @@ def create_checkout_session(
     )
     # Parcelas do cartão e promoção da 1ª mensalidade valem pelo que a oferta tinha quando a compra
     # começou. Com cupom, a parcela fixa (ex.: 12x de R$ 97) não vale: as parcelas seguem a tabela.
-    metadata_payload["max_installments"] = offer.max_installments if offer.billing_cycle == "annual" else 1
+    metadata_payload["max_installments"] = offer.max_installments if allows_installments(offer.billing_cycle) else 1
     metadata_payload["installment_fixed_values"] = (
         {} if discount_amount else {count: str(value) for count, value in offer.installment_fixed_values.items()}
     )
@@ -2033,7 +2035,7 @@ def session_first_payment_amount(session: CheckoutSession) -> Decimal | None:
 def session_installment_options(session: CheckoutSession) -> list[InstallmentOption]:
     metadata = session.metadata_json or {}
     top = 1
-    if session.billing_cycle == "annual":
+    if allows_installments(session.billing_cycle):
         try:
             top = int(metadata.get("max_installments") or 1)
         except (TypeError, ValueError):
@@ -2264,8 +2266,9 @@ def start_card_payment(db: Session, session: CheckoutSession, payload: dict[str,
     }
     first_payment: dict[str, Any] = {}
     if option.count > 1:
-        # Anual parcelado: uma cobrança parcelada no cartão (não é assinatura do Asaas). A
-        # renovação, daqui a 12 meses, é cobrada pelo job horário no cartão salvo, nas mesmas parcelas.
+        # Trimestral ou anual parcelado: uma cobrança parcelada no cartão (não é assinatura do Asaas).
+        # A renovação, no fim do período (3 ou 12 meses), é cobrada pelo job horário no cartão salvo,
+        # nas mesmas parcelas.
         installment_payload: dict[str, Any] = _with_optional_split({
             "customer": customer_id,
             "billingType": "CREDIT_CARD",
@@ -3224,7 +3227,7 @@ def create_pix_renewal_charges(db: Session, client: AsaasClient, now: datetime |
 
 
 def renew_due_installment_subscriptions(db: Session, client: AsaasClient, now: datetime | None = None) -> int:
-    """Renovação do anual parcelado: no vencimento, cobra de novo no cartão salvo, nas mesmas
+    """Renovação do trimestral e do anual parcelados: no vencimento, cobra de novo no cartão salvo, nas mesmas
     parcelas e no mesmo valor da compra. Uma tentativa por dia; recusado, a assinatura segue a
     regra de inadimplência (3 dias no ar, 30 cobrando). Cancelada, não renova (o status deixa de
     ser ativo/inadimplente). Antes de cobrar, trava a compra e confere no Asaas se a cobrança daquele

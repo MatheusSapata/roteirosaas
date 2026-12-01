@@ -403,9 +403,10 @@
               <p v-else-if="cycle === 'monthly' && monthlyPromo" class="lp-anchor">
                 de <s>{{ formatBRL(currentOffer.amount) }}</s> por
               </p>
-              <!-- Anual: a parcela em destaque (ex.: 12x de R$ 97) e o valor à vista embaixo. -->
-              <div v-if="annualInstallment" class="lp-price">
-                <span class="cur">{{ annualInstallment.count }}x de R$</span><span class="val">{{ centsNumber(annualInstallment.value) }}</span>
+              <!-- Trimestral e anual parcelados: a parcela em destaque (ex.: 12x de R$ 97) e o à vista embaixo,
+                   ou o à vista em destaque e a parcela embaixo, como marcado na oferta no Admin Master. -->
+              <div v-if="installmentFirst && cardInstallment" class="lp-price">
+                <span class="cur">{{ cardInstallment.count }}x de R$</span><span class="val">{{ centsNumber(cardInstallment.value) }}</span>
               </div>
               <div v-else-if="cycle === 'monthly' && monthlyPromo" class="lp-price">
                 <span class="cur">R$</span><span class="val">{{ priceNumber(monthlyPromo.amount) }}</span><span class="per">no 1º mês</span>
@@ -413,7 +414,8 @@
               <div v-else class="lp-price">
                 <span class="cur">R$</span><span class="val">{{ priceNumber(currentOffer.amount) }}</span><span class="per">/{{ cyclePeriod(cycle) }}</span>
               </div>
-              <p v-if="annualInstallment" class="lp-price-eq">ou <b>{{ formatBRL(currentOffer.amount) }} à vista</b></p>
+              <p v-if="installmentFirst" class="lp-price-eq">ou <b>{{ formatBRL(currentOffer.amount) }} à vista</b></p>
+              <p v-else-if="cardInstallment" class="lp-price-eq">ou <b>{{ cardInstallment.count }}x de {{ formatBRL(cardInstallment.value, { cents: "always" }) }}</b> no cartão</p>
               <p v-else-if="cycle !== 'monthly' && salesMath" class="lp-price-eq">
                 equivale a <b>{{ formatBRL(salesMath.perMonth, { cents: "always" }) }} por mês</b>
               </p>
@@ -548,7 +550,7 @@ import { getPublicSalesPlan, getPublicSalesVideo, type SalesPlan, type SalesVide
 import VslVideoPlayer from "../../components/public/VslVideoPlayer.vue";
 import { resolveMediaUrl } from "../../utils/media";
 import { formatBRL, salesPlanMath } from "../../utils/salesPlan";
-import { BILLING_CYCLES, cycleDays, cycleLabel, cycleMonths, cyclePeriod, cycleSpan, joinCycleLabels, type BillingCycle } from "../../utils/billingCycle";
+import { BILLING_CYCLES, cycleAllowsInstallments, cycleDays, cycleLabel, cycleMonths, cyclePeriod, cycleSpan, joinCycleLabels, type BillingCycle } from "../../utils/billingCycle";
 import { captureAttribution, utmQuery } from "../../utils/attribution";
 import { SALES_META_PIXEL_ID, startMetaPixels } from "../../utils/metaPixel";
 import logoWhite from "../../assets/lp/logo-fundo-escuro.webp";
@@ -812,12 +814,15 @@ const currentOffer = computed(() => salesPlan.value[cycle.value] || salesPlan.va
 const cyclesText = computed(() => (availableCycles.value.length > 1 ? joinCycleLabels(availableCycles.value) : "Mensal ou anual"));
 const priceNumber = (amount: string) => formatBRL(amount, { cents: "auto" }).replace(/^R\$\s*/, "");
 const centsNumber = (amount: string) => formatBRL(amount, { cents: "always" }).replace(/^R\$\s*/, "");
-// Anual parcelado no cartão (ex.: 12x de R$ 97,00), configurado na oferta no Admin Master.
-const annualInstallment = computed(() => {
+// Trimestral ou anual parcelado no cartão (ex.: 12x de R$ 97,00), configurado na oferta no Admin Master.
+const cardInstallment = computed(() => {
   const offer = currentOffer.value;
-  if (cycle.value !== "annual" || !offer || offer.billing_cycle !== "annual" || (offer.max_installments || 1) <= 1 || !offer.installment_value) return null;
+  if (!offer || offer.billing_cycle !== cycle.value || !cycleAllowsInstallments(offer.billing_cycle)) return null;
+  if ((offer.max_installments || 1) <= 1 || !offer.installment_value) return null;
   return { count: offer.max_installments || 1, value: offer.installment_value };
 });
+// A parcela fica em destaque, a não ser que a oferta peça o à vista em destaque.
+const installmentFirst = computed(() => Boolean(cardInstallment.value) && currentOffer.value?.price_highlight !== "cash");
 // Promoção da 1ª mensalidade (só enquanto vale; o servidor já tira a que acabou).
 const nowMs = ref(Date.now());
 // UTMs do anúncio no endereço do checkout (além de guardadas no navegador).
