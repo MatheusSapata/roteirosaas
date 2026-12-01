@@ -747,11 +747,12 @@
               que não estiver marcado.
             </span>
             <span v-if="offerModal.form.billing_cycle === 'quarterly'" class="block text-xs font-normal text-slate-500">
-              Trimestral: cobra a cada 3 meses (cartão e Pix automático), à vista, sem parcelas e sem promoção de 1ª mensalidade.
+              Trimestral: cobra a cada 3 meses (cartão e Pix automático), sem promoção de 1ª mensalidade. No cartão pode ser parcelado:
+              cada trimestre vira uma cobrança parcelada, renovada no cartão salvo ao fim dos 3 meses.
             </span>
           </label>
-          <!-- Anual: parcelas no cartão. Vazio = taxa padrão; preenchido = valor fixo da parcela. -->
-          <div v-if="offerModal.form.billing_cycle === 'annual'" class="op-box md:col-span-2">
+          <!-- Trimestral e anual: parcelas no cartão. Vazio = taxa padrão; preenchido = valor fixo da parcela. -->
+          <div v-if="cycleAllowsInstallments(offerModal.form.billing_cycle)" class="op-box md:col-span-2">
             <div class="op-head">
               <div>
                 <b>Parcelas no cartão</b>
@@ -782,6 +783,16 @@
                 <span class="op-total">total {{ formatBRL(row.total, { cents: "always" }) }}</span>
               </div>
             </div>
+            <label v-if="(offerModal.form.max_installments || 1) > 1" class="mt-4 block space-y-2 text-sm font-semibold text-slate-700">
+              <span>Destaque do preço na página de vendas</span>
+              <select v-model="offerModal.form.price_highlight" class="w-full rounded-2xl border border-slate-200 px-4 py-3 text-sm">
+                <option value="installment">Parcela em destaque ({{ highlightExample.installment }})</option>
+                <option value="cash">À vista em destaque ({{ highlightExample.cash }})</option>
+              </select>
+              <span class="block text-xs font-normal text-slate-500">
+                Vale na página de vendas e na tela de planos. A outra forma de pagar aparece logo abaixo do preço.
+              </span>
+            </label>
           </div>
 
           <!-- Mensal: 1ª mensalidade promocional por tempo limitado. -->
@@ -1037,7 +1048,7 @@ import {
   type CheckoutTrackingDocumentDetail,
 } from "../../services/checkout";
 import { formatBRL, salesPlanMath } from "../../utils/salesPlan";
-import { BILLING_CYCLES, cycleLabel, cycleMonths, cyclePeriod, cycleSpan, type BillingCycle } from "../../utils/billingCycle";
+import { BILLING_CYCLES, cycleAllowsInstallments, cycleLabel, cycleMonths, cyclePeriod, cycleSpan, type BillingCycle } from "../../utils/billingCycle";
 import { computedInstallmentValue, installmentPreview } from "../../utils/cardInstallments";
 
 type TabId = "offers" | "sales_page" | "pixels" | "coupons" | "checkouts" | "reports" | "tracking";
@@ -1092,6 +1103,7 @@ const blankOffer = (slot: SalesSlot | null = null): OfferRow => ({
   sales_slot: slot,
   max_installments: slot === "annual" ? 12 : 1,
   installment_fixed_values: slot === "annual" ? { "12": "97.00" } : {},
+  price_highlight: "installment",
   first_payment_amount: "",
   first_payment_ends_at: "",
 });
@@ -1115,8 +1127,9 @@ const toSaoPauloInput = (iso?: string | null) => {
 
 const withOfferDefaults = (item: CheckoutOffer) => ({
   ...item,
-  max_installments: item.billing_cycle === "annual" ? Number(item.max_installments || 1) : 1,
+  max_installments: cycleAllowsInstallments(item.billing_cycle) ? Number(item.max_installments || 1) : 1,
   installment_fixed_values: { ...(item.installment_fixed_values || {}) },
+  price_highlight: item.price_highlight === "cash" ? "cash" : "installment",
   first_payment_amount: item.first_payment_amount ? String(item.first_payment_amount) : "",
   first_payment_ends_at: toSaoPauloInput(item.first_payment_ends_at),
 });
@@ -1462,7 +1475,7 @@ const applySettings = (data: Partial<CheckoutSettings> & Record<string, any>) =>
 const serializePayload = () => ({
   is_active: form.is_active,
   offers: form.offers.map(({ local_id, ...item }) => {
-    const annual = item.billing_cycle === "annual";
+    const installments = cycleAllowsInstallments(item.billing_cycle);
     const monthly = item.billing_cycle === "monthly";
     const fixedValues = Object.fromEntries(
       Object.entries(item.installment_fixed_values || {})
@@ -1476,8 +1489,9 @@ const serializePayload = () => ({
       amount: normalizeMoneyInput(item.amount),
       footer_product_label: item.footer_product_label?.trim() || item.title.trim(),
       checkout_key: item.checkout_key?.trim() || null,
-      max_installments: annual ? Number(item.max_installments || 1) : 1,
-      installment_fixed_values: annual ? fixedValues : {},
+      max_installments: installments ? Number(item.max_installments || 1) : 1,
+      installment_fixed_values: installments ? fixedValues : {},
+      price_highlight: installments && item.price_highlight === "cash" ? "cash" : "installment",
       // Sem fuso: o servidor entende como horário de Brasília (o mesmo do campo).
       first_payment_amount: monthly && promo ? normalizeMoneyInput(promo) : null,
       first_payment_ends_at: monthly && promo && item.first_payment_ends_at ? item.first_payment_ends_at : null,
@@ -1615,6 +1629,14 @@ const offerInstallmentRows = computed(() =>
   installmentPreview(offerAmountNumber.value, offerModal.form.max_installments || 1, offerModal.form.installment_fixed_values || {})
 );
 const computedRow = (count: number) => computedInstallmentValue(offerAmountNumber.value, count);
+// Exemplo de cada destaque com os valores da oferta: "3x de R$ 82,33" e "R$ 247/trimestre".
+const highlightExample = computed(() => {
+  const top = offerInstallmentRows.value[offerInstallmentRows.value.length - 1];
+  return {
+    installment: top ? `${top.count}x de ${formatBRL(top.value, { cents: "always" })}` : "parcela",
+    cash: `${formatBRL(offerAmountNumber.value)}/${cyclePeriod(offerModal.form.billing_cycle)}`,
+  };
+});
 
 const promoEndLabel = (local?: string | null) => {
   const match = String(local || "").match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
@@ -1625,12 +1647,14 @@ const promoEnded = (local?: string | null) => {
   const end = new Date(`${local}:00-03:00`);
   return !Number.isNaN(end.getTime()) && end.getTime() <= Date.now();
 };
-// Linha extra no "Plano à venda": parcelamento do anual e promoção da 1ª mensalidade.
+// Linha extra no "Plano à venda": parcelamento do trimestral e do anual e promoção da 1ª mensalidade.
 const slotExtra = (offer: OfferRow) => {
-  if (offer.billing_cycle === "annual") {
+  if (cycleAllowsInstallments(offer.billing_cycle)) {
     const rows = installmentPreview(Number(normalizeMoneyInput(offer.amount)) || 0, offer.max_installments || 1, offer.installment_fixed_values || {});
     const top = rows[rows.length - 1];
-    return top && top.count > 1 ? `ou ${top.count}x de ${formatBRL(top.value, { cents: "always" })} no cartão` : "Só à vista";
+    if (!top || top.count <= 1) return "Só à vista";
+    const highlight = offer.price_highlight === "cash" ? "à vista em destaque" : "parcela em destaque";
+    return `ou ${top.count}x de ${formatBRL(top.value, { cents: "always" })} no cartão (${highlight})`;
   }
   if (!offer.first_payment_amount) return "";
   const promo = formatBRL(Number(normalizeMoneyInput(offer.first_payment_amount)), { cents: "always" });

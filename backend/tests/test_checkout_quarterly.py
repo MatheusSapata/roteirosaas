@@ -1,6 +1,7 @@
-"""Plano trimestral: cobra a cada 3 meses no Asaas (cartão e Pix Automático), sem parcelas e sem a
-promoção da 1ª mensalidade, e só entra na página de vendas quando marcado. Mensal e anual seguem
-exatamente como antes."""
+"""Plano trimestral: cobra a cada 3 meses no Asaas (cartão e Pix Automático), sem a promoção da 1ª
+mensalidade, e só entra na página de vendas quando marcado. No cartão pode ser parcelado como o
+anual (cobrança parcelada renovada pelo job no fim dos 3 meses). Mensal e anual seguem exatamente
+como antes."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
@@ -24,7 +25,7 @@ from app.services.billing_cycles import (
     pix_automatic_frequency,
 )
 from tests.conftest import TestingSessionLocal
-from tests.test_checkout_installments import ANNUAL, MONTHLY, FakeAsaas, _card, _new_session, quiet  # noqa: F401
+from tests.test_checkout_installments import ANNUAL, MONTHLY, FakeAsaas, _aware, _card, _new_session, quiet  # noqa: F401
 
 QUARTERLY = {
     "key": "roteiro-online-trimestral",
@@ -89,13 +90,18 @@ def test_quarterly_rules():
     assert covered_period(date(2027, 1, 10), "quarterly") == (date(2027, 1, 10), date(2027, 4, 10))
 
 
-def test_quarterly_offer_has_no_installments_nor_promo():
+def test_quarterly_offer_keeps_installments_but_no_promo():
     offer = CheckoutOfferIn.model_validate(
-        {**QUARTERLY, "max_installments": 3, "installment_fixed_values": {"3": "99.00"}, "first_payment_amount": "50.00"}
+        {**QUARTERLY, "max_installments": 3, "installment_fixed_values": {"3": "99.00", "6": "50.00"}, "first_payment_amount": "50.00"}
     )
-    assert offer.max_installments == 1 and offer.installment_fixed_values == {}
+    assert offer.max_installments == 3 and offer.installment_fixed_values == {"3": Decimal("99.00")}
     assert offer.first_payment_amount is None and offer.first_payment_ends_at is None
-    # Mensal e anual com as regras de sempre.
+    assert offer.price_highlight == "installment"
+    assert CheckoutOfferIn.model_validate({**QUARTERLY, "price_highlight": "cash"}).price_highlight == "cash"
+    assert CheckoutOfferIn.model_validate({**QUARTERLY, "price_highlight": "outro"}).price_highlight == "installment"
+    # Mensal continua sem parcelas; anual com as regras de sempre.
+    monthly = CheckoutOfferIn.model_validate({**MONTHLY, "max_installments": 3, "installment_fixed_values": {"3": "50.00"}})
+    assert monthly.max_installments == 1 and monthly.installment_fixed_values == {}
     assert CheckoutOfferIn.model_validate(ANNUAL).max_installments == 12
     assert CheckoutOfferIn.model_validate(MONTHLY).first_payment_amount == Decimal("67.00")
 
@@ -123,6 +129,21 @@ def test_marked_quarterly_takes_the_place_of_the_unmarked_annual():
     assert plan["quarterly"]["key"] == QUARTERLY["key"] and plan["quarterly"]["billing_cycle"] == "quarterly"
     assert plan["quarterly"]["max_installments"] == 1 and plan["quarterly"]["first_payment_amount"] is None
     assert plan["annual"] is None
+
+
+def test_sales_plan_shows_quarterly_installments_and_highlight():
+    db = TestingSessionLocal()
+    _settings(
+        db,
+        MONTHLY,
+        {**QUARTERLY, "amount": "247.00", "sales_slot": "quarterly", "max_installments": 3,
+         "installment_fixed_values": {"3": "82.33"}, "price_highlight": "cash"},
+    )
+    plan = checkout.get_public_sales_plan(db)
+    quarterly = plan["quarterly"]
+    assert quarterly["max_installments"] == 3 and quarterly["installment_value"] == Decimal("82.33")
+    assert quarterly["price_highlight"] == "cash"
+    assert plan["monthly"]["max_installments"] == 1 and plan["monthly"]["price_highlight"] == "installment"
 
 
 def test_marked_annual_stays_next_to_the_quarterly():
@@ -185,3 +206,72 @@ def test_quarterly_contract_renewal_and_revenue_use_the_whole_quarter():
     contract = current_contract_offer(db, user)
     assert contract.billing_cycle == "quarterly" and contract.amount == Decimal("297.00")
     assert revenue.charge_amount(subscription) == Decimal("297.00")
+
+
+# ---------------------------------------------------------------- trimestral parcelado no cartão
+
+QUARTERLY_3X = {**QUARTERLY, "amount": "247.00", "max_installments": 3, "installment_fixed_values": {"3": "82.33"}}
+
+
+def test_quarterly_three_installments_is_a_card_installment_payment(monkeypatch, quiet):
+    db = TestingSessionLocal()
+    fake = FakeAsaas()
+    monkeypatch.setattr(checkout, "_ensure_asaas_client", lambda: fake)
+    session = _new_session(db, QUARTERLY_3X)
+    options = checkout.serialize_checkout_session(db, session)["installment_options"]
+    assert [option["count"] for option in options] == [1, 2, 3]
+    assert options[-1]["value"] == Decimal("82.33")
+
+    result = checkout.start_card_payment(db, session, _card(3))
+
+    assert result.status == "paid"
+    sent = fake.payments[0]
+    assert sent["installmentCount"] == 3 and sent["installmentValue"] == 82.33
+    assert fake.subscriptions == []  # parcelado não é assinatura do Asaas
+    assert result.metadata_json["card_installments"] == 3 and result.metadata_json["card_token"] == "tok_card"
+    subscription = db.query(User).filter(User.email == "cliente@example.com").one().subscription
+    assert subscription.billing_cycle == "quarterly" and subscription.asaas_subscription_id is None
+    left = _aware(subscription.valid_until) - datetime.now(timezone.utc)
+    assert timedelta(days=89) < left <= timedelta(days=90)
+
+
+def test_quarterly_paid_in_full_on_card_stays_a_quarterly_subscription(monkeypatch, quiet):
+    db = TestingSessionLocal()
+    fake = FakeAsaas()
+    monkeypatch.setattr(checkout, "_ensure_asaas_client", lambda: fake)
+    session = _new_session(db, QUARTERLY_3X)
+
+    checkout.start_card_payment(db, session, _card())
+
+    assert fake.subscriptions[0]["cycle"] == "QUARTERLY" and fake.subscriptions[0]["value"] == 247.0
+
+
+def test_quarterly_installment_renewal_charges_again_after_three_months(quiet):
+    db = TestingSessionLocal()
+    session = _new_session(db, QUARTERLY_3X)
+    session.status = "paid"
+    session.paid_at = datetime.now(timezone.utc) - timedelta(days=90)
+    session.payment_method = "card"
+    session.metadata_json = {**session.metadata_json, "card_installments": 3, "card_installment_value": "82.33",
+                             "card_token": "tok_card", "remote_ip": "200.1.2.3", "first_payment_id": "pay_0"}
+    user = User(name="Cliente", email="cliente@example.com", hashed_password="x", plan="scale")
+    db.add(user)
+    db.flush()
+    sub = Subscription(user_id=user.id, plan="scale", status="active", provider="asaas", billing_cycle="quarterly",
+                       mrr_amount=Decimal("82.33"), external_reference=f"checkout:{session.token}",
+                       valid_until=datetime.now(timezone.utc) - timedelta(hours=1))
+    db.add(sub)
+    db.flush()
+    user.subscription_id = sub.id
+    session.user_id = user.id
+    db.commit()
+    old_valid_until = _aware(sub.valid_until)
+    fake = FakeAsaas()
+
+    assert checkout.renew_due_installment_subscriptions(db, fake) == 1
+
+    sent = fake.payments[0]
+    assert sent["creditCardToken"] == "tok_card" and sent["installmentCount"] == 3 and sent["installmentValue"] == 82.33
+    db.expire_all()
+    renewed = _aware(db.get(Subscription, sub.id).valid_until)
+    assert old_valid_until + timedelta(days=85) < renewed < old_valid_until + timedelta(days=95)
