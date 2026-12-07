@@ -19,7 +19,8 @@ from app.services.media_storage import media_storage
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-_LEGACY_NAME = re.compile(r"^([0-9a-fA-F-]{36})\.(png|jpe?g)$")
+# Sem diferenciar maiúsculas: fotos de celular/câmera costumam ser enviadas como ".JPG".
+_LEGACY_NAME = re.compile(r"^([0-9a-fA-F-]{36})\.(png|jpe?g)$", re.IGNORECASE)
 # Converter foto grande gasta processador e memória: no máximo duas ao mesmo tempo.
 _slots = threading.BoundedSemaphore(2)
 _not_optimizable: set[str] = set()
