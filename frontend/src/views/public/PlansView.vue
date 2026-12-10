@@ -82,15 +82,18 @@
             <p v-if="cycle !== 'monthly' && math && math.savings > 0" class="pv-anchor">
               {{ t(copy.from) }} <s>{{ formatBRL(math.monthlyTotal) }}</s> {{ t(copy.for) }}
             </p>
-            <div v-if="annualInstallment" class="pv-price">
-              <span class="cur">{{ annualInstallment.count }}x de R$</span><span class="val">{{ formatBRL(annualInstallment.value, { cents: "always" }).replace(/^R\$\s*/, "") }}</span>
+            <div v-if="installmentFirst && cardInstallment" class="pv-price">
+              <span class="cur">{{ cardInstallment.count }}x de R$</span><span class="val">{{ formatBRL(cardInstallment.value, { cents: "always" }).replace(/^R\$\s*/, "") }}</span>
             </div>
             <div v-else class="pv-price">
               <span class="cur">R$</span><span class="val">{{ priceNumber(currentOffer.amount) }}</span>
               <span class="per">/{{ periodLabel(cycle) }}</span>
             </div>
-            <p v-if="annualInstallment" class="pv-eq">
+            <p v-if="installmentFirst" class="pv-eq">
               {{ t(copy.or) }} <b>{{ formatBRL(currentOffer.amount) }} {{ t(copy.upfront) }}</b>
+            </p>
+            <p v-else-if="cardInstallment" class="pv-eq">
+              {{ t(copy.or) }} <b>{{ cardInstallment.count }}x de {{ formatBRL(cardInstallment.value, { cents: "always" }) }}</b> {{ t(copy.onCard) }}
             </p>
             <p v-else-if="cycle !== 'monthly' && math" class="pv-eq">
               {{ t(copy.equals) }} <b>{{ formatBRL(math.perMonth, { cents: "always" }) }} {{ t(copy.aMonth) }}</b>
@@ -144,16 +147,19 @@
             <p v-else-if="promoAmount" class="pv-anchor">
               {{ t(copy.from) }} <s>{{ formatBRL(currentOffer.amount) }}</s> {{ t(copy.for) }}
             </p>
-            <!-- Anual parcelado: a parcela em destaque e o valor à vista embaixo. -->
-            <div v-if="annualInstallment" class="pv-price">
-              <span class="cur">{{ annualInstallment.count }}x de R$</span><span class="val">{{ formatBRL(annualInstallment.value, { cents: "always" }).replace(/^R\$\s*/, "") }}</span>
+            <!-- Trimestral e anual parcelados: a parcela ou o à vista em destaque, como marcado na oferta. -->
+            <div v-if="installmentFirst && cardInstallment" class="pv-price">
+              <span class="cur">{{ cardInstallment.count }}x de R$</span><span class="val">{{ formatBRL(cardInstallment.value, { cents: "always" }).replace(/^R\$\s*/, "") }}</span>
             </div>
             <div v-else class="pv-price">
               <span class="cur">R$</span><span class="val">{{ priceNumber(promoAmount || currentOffer.amount) }}</span>
               <span class="per">{{ promoAmount ? t(copy.firstMonth) : `/${periodLabel(cycle)}` }}</span>
             </div>
-            <p v-if="annualInstallment" class="pv-eq">
+            <p v-if="installmentFirst" class="pv-eq">
               {{ t(copy.or) }} <b>{{ formatBRL(currentOffer.amount) }} {{ t(copy.upfront) }}</b>
+            </p>
+            <p v-else-if="cardInstallment" class="pv-eq">
+              {{ t(copy.or) }} <b>{{ cardInstallment.count }}x de {{ formatBRL(cardInstallment.value, { cents: "always" }) }}</b> {{ t(copy.onCard) }}
             </p>
             <p v-else-if="cycle !== 'monthly' && math" class="pv-eq">
               {{ t(copy.equals) }} <b>{{ formatBRL(math.perMonth, { cents: "always" }) }} {{ t(copy.aMonth) }}</b>
@@ -197,6 +203,7 @@ import {
   CYCLE_LABELS,
   CYCLE_PERIODS,
   CYCLE_SPANS,
+  cycleAllowsInstallments,
   cycleMonths,
   joinCycleLabels,
   normalizeCycle,
@@ -248,6 +255,7 @@ const copy = {
   per: L("por", "por"),
   or: L("ou", "o"),
   upfront: L("à vista", "al contado"),
+  onCard: L("no cartão", "con tarjeta"),
   firstMonth: L("no 1º mês", "el 1er mes"),
   thenMonthly: L("Depois,", "Después,"),
   noLockIn: L("Sem fidelidade.", "Sin permanencia."),
@@ -379,12 +387,14 @@ const payByText = computed(() => {
 });
 const periodLabel = (id: BillingCycle) => t(CYCLE_PERIODS[id]);
 const renewsNote = computed(() => `${t(copy.renewsEvery)} ${periodLabel(cycle.value)}. ${t(copy.noLockIn)}`);
-// Anual no cartão em até 12x (valor da parcela vem do Admin Master).
-const annualInstallment = computed(() => {
+// Trimestral ou anual parcelado no cartão (parcelas e destaque vêm da oferta no Admin Master).
+const cardInstallment = computed(() => {
   const offer = currentOffer.value;
-  if (!offer || offer.billing_cycle !== "annual" || (offer.max_installments || 1) <= 1 || !offer.installment_value) return null;
+  if (!offer || !cycleAllowsInstallments(offer.billing_cycle) || (offer.max_installments || 1) <= 1 || !offer.installment_value) return null;
   return { count: offer.max_installments || 1, value: offer.installment_value };
 });
+// A parcela fica em destaque, a não ser que a oferta peça o à vista em destaque.
+const installmentFirst = computed(() => Boolean(cardInstallment.value) && currentOffer.value?.price_highlight !== "cash");
 // Promoção da 1ª mensalidade: só para quem ainda não paga um plano (o checkout confirma).
 const promoAmount = computed(() => {
   const offer = currentOffer.value;

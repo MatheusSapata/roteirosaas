@@ -12,6 +12,7 @@
           @update:items="patch({ items: $event })"
         >
           <template #default="{ item, update }">
+            <EdText :model-value="readText(item.titleLabel)" label="Texto acima do nome" placeholder="Pacote" hint="Opcional. Aparece em letras pequenas acima do nome. Deixe vazio para esconder." @update:model-value="update({ titleLabel: writeText(item.titleLabel, $event) })" />
             <EdText :model-value="readText(item.title)" label="Nome" placeholder="Quarto duplo" @update:model-value="update({ title: writeText(item.title, $event) })" />
             <div class="ved-pair">
               <EdText :model-value="item.price ?? ''" label="Preço" type="number" min="0" @update:model-value="update({ price: Number(String($event).replace(',', '.')) || 0 })" />

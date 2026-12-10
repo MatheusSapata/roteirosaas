@@ -8,6 +8,8 @@ import re
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.services.billing_cycles import allows_installments
+
 
 CheckoutThemeMode = Literal["light", "dark"]
 # Modelo do checkout: "classic" (imagem na coluna lateral) ou "banner" (banner no topo, mobile first,
@@ -17,6 +19,7 @@ CheckoutPaymentMethod = Literal["pix", "card"]
 CheckoutDiscountType = Literal["fixed", "percent"]
 # Ciclos de cobrança (regras de cada um em app/services/billing_cycles.py).
 CheckoutBillingCycle = Literal["monthly", "quarterly", "annual"]
+CheckoutPriceHighlight = Literal["installment", "cash"]
 
 
 class CheckoutAppearanceIn(BaseModel):
@@ -79,11 +82,14 @@ class CheckoutOfferIn(BaseModel):
     # Plano único da página de vendas e da tela de planos: a oferta que aparece como a
     # assinatura mensal, trimestral ou anual. Uma oferta por ciclo, com o mesmo ciclo de cobrança.
     sales_slot: CheckoutBillingCycle | None = None
-    # Parcelas no cartão (só no anual; 1 = só à vista). As parcelas seguem a tabela de repasse
-    # das taxas do Asaas (app/services/card_installments.py); um valor fixo por número de
+    # Parcelas no cartão (só no trimestral e no anual; 1 = só à vista). As parcelas seguem a tabela
+    # de repasse das taxas do Asaas (app/services/card_installments.py); um valor fixo por número de
     # parcelas (ex.: {"12": 97.00}) vale no lugar da conta.
     max_installments: int = Field(default=1, ge=1, le=12)
     installment_fixed_values: dict[str, Decimal] = Field(default_factory=dict)
+    # Destaque do preço na página de vendas e na tela de planos quando há parcelas: a parcela
+    # ("12x de R$ 97", com o à vista embaixo) ou o à vista ("R$ 997/ano", com as parcelas embaixo).
+    price_highlight: CheckoutPriceHighlight = "installment"
     # Promoção da 1ª mensalidade (só no mensal e só para quem assina pela primeira vez):
     # a 1ª cobrança sai por first_payment_amount até first_payment_ends_at; depois, o valor cheio.
     first_payment_amount: Decimal | None = Field(default=None, gt=0)
@@ -99,6 +105,11 @@ class CheckoutOfferIn(BaseModel):
     def normalize_sales_slot(cls, value: Any) -> Any:
         normalized = str(value or "").strip().lower()
         return normalized or None
+
+    @field_validator("price_highlight", mode="before")
+    @classmethod
+    def normalize_price_highlight(cls, value: Any) -> Any:
+        return "cash" if str(value or "").strip().lower() == "cash" else "installment"
 
     @field_validator("checkout_key")
     @classmethod
@@ -137,8 +148,8 @@ class CheckoutOfferIn(BaseModel):
 
     @model_validator(mode="after")
     def keep_rules_per_cycle(self) -> "CheckoutOfferIn":
-        # Parcelas só no anual; promoção da 1ª mensalidade só no mensal.
-        if self.billing_cycle != "annual":
+        # Parcelas só no trimestral e no anual; promoção da 1ª mensalidade só no mensal.
+        if not allows_installments(self.billing_cycle):
             self.max_installments = 1
             self.installment_fixed_values = {}
         if self.billing_cycle != "monthly":
@@ -243,6 +254,8 @@ class CheckoutSalesPlanOfferOut(BaseModel):
     # Maior parcelamento no cartão (ex.: 12x de R$ 97,00); 1 = só à vista.
     max_installments: int = 1
     installment_value: Decimal | None = None
+    # O que fica em destaque no preço quando há parcelas: "installment" (a parcela) ou "cash" (à vista).
+    price_highlight: CheckoutPriceHighlight = "installment"
     # Promoção da 1ª mensalidade em vigor (None quando não há ou já acabou).
     first_payment_amount: Decimal | None = None
     first_payment_ends_at: datetime | None = None

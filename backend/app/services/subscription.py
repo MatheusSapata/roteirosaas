@@ -386,7 +386,7 @@ def create_pix_renewal_invoices() -> int:
 
 
 def charge_card_renewals() -> int:
-    """Cobranças no cartão que o sistema faz (e não o Asaas): renovação do anual parcelado e a
+    """Cobranças no cartão que o sistema faz (e não o Asaas): renovação do trimestral e do anual parcelados e a
     troca para o valor cheio depois da 1ª mensalidade promocional. Roda antes da expiração, para a
     renovação paga não virar inadimplência."""
     if not settings.asaas_api_key:

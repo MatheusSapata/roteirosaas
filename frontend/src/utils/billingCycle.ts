@@ -11,6 +11,12 @@ export const normalizeCycle = (value?: string | null): BillingCycle =>
 const MONTHS: Record<BillingCycle, number> = { monthly: 1, quarterly: 3, annual: 12 };
 const DAYS: Record<BillingCycle, number> = { monthly: 30, quarterly: 90, annual: 365 };
 
+/** Ciclos que podem ser parcelados no cartão (como no servidor: trimestral e anual). */
+export const cycleAllowsInstallments = (cycle?: string | null) => {
+  const value = normalizeCycle(cycle);
+  return value === "quarterly" || value === "annual";
+};
+
 export const cycleMonths = (cycle?: string | null) => MONTHS[normalizeCycle(cycle)];
 export const cycleDays = (cycle?: string | null) => DAYS[normalizeCycle(cycle)];
 
