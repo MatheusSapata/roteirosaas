@@ -121,7 +121,7 @@ def build_dashboard(db: Session, first: date, last: date, now: datetime | None =
 
     # Receita recorrente agora (mesma conta da tela Receita e MRR).
     rows = db.query(Subscription, User).join(User, User.id == Subscription.user_id).all()
-    breakdown = mrr_breakdown(subscription for subscription, _user in rows if is_revenue_subscription(subscription))
+    breakdown = mrr_breakdown((subscription for subscription, _user in rows if is_revenue_subscription(subscription)), now)
 
     # Pagamentos: recebido no período e primeiro pagamento de cada cliente.
     asaas_customers = {s.asaas_customer_id: s.user_id for s, _u in rows if s.asaas_customer_id}
