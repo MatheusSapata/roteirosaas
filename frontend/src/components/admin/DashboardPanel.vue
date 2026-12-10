@@ -22,7 +22,7 @@
     <template v-if="data">
       <section class="am-grid-4" :class="{ 'opacity-60': loading }">
         <AdminMasterKpi icon="wallet" tone="success" label="Receita recorrente (MRR)" :value="formatMoney(data.mrr)">
-          <template #hint>{{ plural(data.paying_customers, "cliente pagante", "clientes pagantes") }} · ticket médio {{ formatMoney(data.arpa) }}</template>
+          <template #hint>{{ plural(data.paying_customers, "cliente pagante", "clientes pagantes") }} · ticket médio {{ formatMoney(data.arpa) }} · em dia ou até 15 dias de atraso</template>
         </AdminMasterKpi>
         <AdminMasterKpi icon="card" tone="info" :label="`Recebido ${periodShort}`" :value="formatMoney(data.received)">
           <template #hint>

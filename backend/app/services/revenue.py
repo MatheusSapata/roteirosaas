@@ -28,6 +28,8 @@ ZERO = Decimal("0")
 CENT = Decimal("0.01")
 # Planos que não são receita (teste interno, contas da casa).
 NON_REVENUE_PLANS = frozenset({"teste", "infinity", "free"})
+# O MRR só conta contas em dia ou com no máximo este atraso (dias desde o vencimento).
+MRR_MAX_OVERDUE_DAYS = 15
 ASAAS_PAID_EVENTS = frozenset({"PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_RECEIVED_IN_CASH"})
 ASAAS_REFUND_EVENTS = frozenset({"PAYMENT_REFUNDED", "PAYMENT_CHARGEBACK_REQUESTED", "PAYMENT_CHARGEBACK_DISPUTE"})
 CAKTO_PAID_EVENTS = frozenset({"purchase_approved", "subscription_renewed"})
@@ -304,13 +306,24 @@ class MrrBreakdown:
     by_method: dict[str, Decimal] = field(default_factory=lambda: defaultdict(lambda: ZERO))
 
 
-def mrr_breakdown(subscriptions: Iterable[Subscription]) -> MrrBreakdown:
-    """MRR das assinaturas que vão renovar; "em risco" = cancelamento agendado ou falha de
-    cobrança. Recebe só assinaturas de receita (is_revenue_subscription)."""
+def days_overdue(subscription: Subscription, now: datetime | None = None) -> int:
+    """Dias inteiros desde o vencimento (valid_until); 0 se em dia ou sem data."""
+    due = _aware(subscription.valid_until)
+    if due is None:
+        return 0
+    return max(0, ((now or datetime.now(timezone.utc)) - due).days)
+
+
+def mrr_breakdown(subscriptions: Iterable[Subscription], now: datetime | None = None) -> MrrBreakdown:
+    """MRR das assinaturas em dia ou com atraso de até MRR_MAX_OVERDUE_DAYS dias; "em risco" =
+    cancelamento agendado ou falha de cobrança. Recebe só assinaturas de receita
+    (is_revenue_subscription)."""
     result = MrrBreakdown()
     for subscription in subscriptions:
         status = (subscription.status or "").lower()
         if status not in {"active", "past_due", "cancel_at_period_end"}:
+            continue
+        if days_overdue(subscription, now) > MRR_MAX_OVERDUE_DAYS:
             continue
         monthly = _decimal(subscription.mrr_amount)
         if status in {"cancel_at_period_end", "past_due"} or int(subscription.failed_attempts or 0) > 0:
@@ -336,7 +349,7 @@ def revenue_overview(db: Session, month: date | None = None, horizon_days: int =
     end = datetime.combine(next_month, time.min, tzinfo=timezone.utc)
     rows = db.query(Subscription, User).join(User, User.id == Subscription.user_id).all()
     paying = [(s, u) for s, u in rows if is_revenue_subscription(s)]
-    breakdown = mrr_breakdown(subscription for subscription, _user in paying)
+    breakdown = mrr_breakdown((subscription for subscription, _user in paying), now)
     mrr, at_risk, customers = breakdown.mrr, breakdown.at_risk, breakdown.customers
     by_plan, by_cycle, by_method = breakdown.by_plan, breakdown.by_cycle, breakdown.by_method
 
