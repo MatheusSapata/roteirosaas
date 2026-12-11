@@ -1,10 +1,11 @@
 import { computed, type Ref } from "vue";
 import type { SectionType } from "../../../types/page";
-import { createLocalizer, getCurrentLanguage, type LocalizedString } from "../../../utils/i18n";
+import { getLocalizedValue, type LocalizedString } from "../../../utils/i18n";
 import { resolveHeadingAlign, resolveHeadingLabel } from "../../../utils/sectionHeadings";
 import { plainTextToHtml, sanitizeHtml } from "../../../utils/sanitizeHtml";
 
-export const localize = createLocalizer(getCurrentLanguage());
+// Lê o idioma na hora de usar (e não no import), igual às datas, para a página não misturar idiomas.
+export const localize = (value: LocalizedString) => getLocalizedValue(value);
 
 export const text = (value: LocalizedString) => localize(value).trim();
 export const html = (value: LocalizedString) => sanitizeHtml(plainTextToHtml(localize(value))) || "";

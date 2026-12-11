@@ -26,7 +26,10 @@ export const resolveCurrentLanguage = (host?: string | null): SupportedLanguage 
     return "pt";
   }
 
-  if (normalized && ES_HINTS.some(token => normalized.includes(token))) {
+  // Compara com cada parte do endereço ("es.exemplo.com", "latam-x.exemplo.com"), nunca com um
+  // trecho solto: "pacotes.destinosdapesca.com.br" tem "es" dentro de "pacotes" e "destinos".
+  const labels = normalized.split(".");
+  if (labels.some(label => ES_HINTS.some(token => label === token || label.startsWith(`${token}-`)))) {
     return "es";
   }
 
